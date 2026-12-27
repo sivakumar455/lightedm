@@ -1,0 +1,13 @@
+# Runtime SQLite databases
+*.db
+*.db-wal
+*.db-shm
+
+# Built binaries
+/lightedm
+/bin/
+
+# Local environment & OS files
+.env
+.env.*
+.DS_Store

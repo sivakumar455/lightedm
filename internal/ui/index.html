@@ -1,0 +1,412 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>lightedm — Agent Event Broker</title>
+  <style>
+    :root { --bg: #0f1117; --card: #181b23; --border: #2a2f3d; --text: #e6e8ee; --muted: #8b92a5; --accent: #5b9cf6; --ok: #4ecdc4; --warn: #f59e0b; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); padding: 20px; line-height: 1.4; }
+    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; border-bottom: 1px solid var(--border); padding-bottom: 12px; }
+    h1 { margin: 0; font-size: 20px; letter-spacing: -0.02em; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+    .card h2 { margin: 0 0 12px; font-size: 14px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 500; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+    input, select, button { background: #10131a; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; font-size: 13px; }
+    button { background: var(--accent); color: #09111e; font-weight: 600; border: none; cursor: pointer; }
+    button.secondary { background: #262b38; color: var(--text); border: 1px solid var(--border); }
+    textarea { width: 100%; min-height: 72px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    pre { background: #10131a; border: 1px solid var(--border); border-radius: 6px; padding: 10px; overflow: auto; max-height: 300px; font-size: 12px; margin: 8px 0 0; }
+    .badge { display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 11px; background: #262b38; color: var(--ok); }
+    .badge.warn { color: var(--warn); }
+    .muted { color: var(--muted); font-size: 12px; }
+    .status { min-height: 1.2em; margin-top: 6px; }
+    .status.err { color: #f87171; }
+    .status.ok { color: var(--ok); }
+    button.ok { background: var(--ok); color: #06221f; }
+    button.warn { background: var(--warn); color: #1a1203; }
+    .inbox { max-height: 360px; overflow: auto; margin-top: 8px; }
+    .event { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; background: #10131a; }
+    .event header { display: flex; justify-content: space-between; gap: 8px; align-items: center; margin-bottom: 6px; }
+    .event pre { margin: 0; max-height: 140px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>lightedm <span class="badge">SQLite WAL</span></h1>
+    <button class="secondary" onclick="refreshAll()">Refresh</button>
+  </header>
+
+  <div class="grid">
+    <section class="card">
+      <h2>Topics</h2>
+      <div class="row">
+        <input id="t-name" placeholder="topic name">
+        <input id="t-parts" type="number" min="1" value="1" style="width:70px">
+        <select id="t-mode"><option value="log">log</option><option value="compact">compact</option></select>
+        <button onclick="createTopic()">Create</button>
+      </div>
+      <table id="topics-table"><thead><tr><th>Name</th><th>Partitions</th><th>Mode</th><th>Retries</th></tr></thead><tbody></tbody></table>
+    </section>
+
+    <section class="card">
+      <h2>Consumer Groups &amp; Lag</h2>
+      <div id="groups-body" class="muted">Loading...</div>
+    </section>
+
+    <section class="card">
+      <h2>Producer</h2>
+      <div class="row">
+        <input id="p-topic" list="topic-list" placeholder="topic">
+        <input id="p-key" placeholder="key">
+        <input id="p-type" placeholder="type">
+      </div>
+      <textarea id="p-payload" placeholder='{"hello":"world"}'></textarea>
+      <div class="row" style="margin-top:10px;">
+        <button onclick="produceEvent()">Produce</button>
+      </div>
+      <div id="p-status" class="status muted"></div>
+      <pre id="p-out">{}</pre>
+    </section>
+
+    <section class="card">
+      <h2>Consumer</h2>
+      <div class="row">
+        <input id="c-group" placeholder="group name">
+        <input id="c-topics" list="topic-list" placeholder="topics, comma-separated" style="flex:1; min-width:160px;">
+        <button onclick="subscribeGroup()">Subscribe</button>
+      </div>
+      <div class="row">
+        <input id="c-limit" type="number" min="1" value="20" style="width:80px" title="max events">
+        <button class="secondary" onclick="pollOnce()">Poll</button>
+        <button id="c-stream-btn" onclick="toggleStream()">Stream</button>
+        <button class="secondary" onclick="clearInbox()">Clear</button>
+      </div>
+      <div id="c-status" class="status muted"></div>
+      <div id="c-inbox" class="inbox muted">No events yet</div>
+    </section>
+    <datalist id="topic-list"></datalist>
+
+    <section class="card" style="grid-column: 1 / -1;">
+      <h2>Trace / Session Event Explorer</h2>
+      <div class="row">
+        <input id="q-topic" placeholder="topic (optional)">
+        <input id="q-trace" placeholder="trace_id">
+        <input id="q-session" placeholder="session_id">
+        <input id="q-limit" type="number" value="50" style="width:80px">
+        <button onclick="queryEvents()">Query</button>
+      </div>
+      <pre id="events-out">[]</pre>
+    </section>
+
+    <section class="card" style="grid-column: 1 / -1;">
+      <h2>Dead-Letter Queue (DLQ)</h2>
+      <div class="row">
+        <input id="d-topic" placeholder="topic name">
+        <input id="d-group" placeholder="group (optional)">
+        <button class="secondary" onclick="loadDLQ()">Inspect</button>
+        <button onclick="replayDLQ()">Replay All</button>
+      </div>
+      <pre id="dlq-out">[]</pre>
+    </section>
+  </div>
+
+  <script>
+    async function api(path, opts) {
+      const res = await fetch(path, opts);
+      if (res.status === 204) return null;
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || res.statusText);
+      return data;
+    }
+
+    function esc(value) {
+      return String(value ?? '').replace(/[&<>"']/g, (c) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+      }[c]));
+    }
+
+    function setStatus(id, message, kind) {
+      const el = document.getElementById(id);
+      el.className = 'status ' + (kind || 'muted');
+      el.textContent = message || '';
+    }
+
+    async function run(statusId, fn) {
+      setStatus(statusId, '');
+      try {
+        await fn();
+      } catch (err) {
+        setStatus(statusId, err.message || String(err), 'err');
+      }
+    }
+
+    function payloadJSON(raw) {
+      const text = raw.trim();
+      if (!text) return '{}';
+      JSON.parse(text);
+      return text;
+    }
+
+    async function loadTopics() {
+      const { topics } = await api('/v1/topics');
+      const tbody = document.querySelector('#topics-table tbody');
+      tbody.innerHTML = topics.length
+        ? topics.map(t => `<tr><td>${esc(t.name)}</td><td>${esc(t.partitions)}</td><td><span class="badge">${esc(t.mode)}</span></td><td>${esc(t.max_retries)}</td></tr>`).join('')
+        : '<tr><td colspan="4" class="muted">No topics yet</td></tr>';
+      document.getElementById('topic-list').innerHTML = topics
+        .map(t => `<option value="${esc(t.name)}"></option>`).join('');
+    }
+
+    async function createTopic() {
+      const name = document.getElementById('t-name').value.trim();
+      if (!name) return;
+      await api('/v1/topics', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name,
+          partitions: Number(document.getElementById('t-parts').value) || 1,
+          mode: document.getElementById('t-mode').value,
+        }),
+      });
+      document.getElementById('t-name').value = '';
+      await loadTopics();
+    }
+
+    async function produceEvent() {
+      await run('p-status', async () => {
+        const topic = document.getElementById('p-topic').value.trim();
+        if (!topic) throw new Error('topic is required');
+        let payload;
+        try {
+          payload = payloadJSON(document.getElementById('p-payload').value);
+        } catch {
+          throw new Error('payload must be JSON');
+        }
+        const body = { payload: JSON.parse(payload) };
+        const key = document.getElementById('p-key').value.trim();
+        const type = document.getElementById('p-type').value.trim();
+        if (key) body.key = key;
+        if (type) body.type = type;
+        const res = await api(`/v1/topics/${encodeURIComponent(topic)}/events`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        document.getElementById('p-out').textContent = JSON.stringify(res, null, 2);
+        setStatus('p-status', `produced ${res.id} @ ${res.topic}/${res.partition}:${res.offset}`, 'ok');
+        await loadGroups();
+      });
+    }
+
+    const inbox = new Map();
+    let stream = null;
+
+    function inboxKey(group, ev) {
+      return group + '\0' + ev.id;
+    }
+
+    function rememberEvents(group, events) {
+      for (const ev of events) {
+        const key = inboxKey(group, ev);
+        const prev = inbox.get(key);
+        inbox.set(key, { ev, group, status: prev ? prev.status : 'pending' });
+      }
+      renderInbox();
+    }
+
+    function renderInbox() {
+      const el = document.getElementById('c-inbox');
+      if (!inbox.size) {
+        el.className = 'inbox muted';
+        el.textContent = 'No events yet';
+        return;
+      }
+      el.className = 'inbox';
+      el.innerHTML = [...inbox.entries()].reverse().map(([key, item]) => {
+        const ev = item.ev;
+        const done = item.status !== 'pending';
+        const badge = item.status === 'acked'
+          ? '<span class="badge">acked</span>'
+          : item.status === 'nacked'
+            ? '<span class="badge warn">nacked</span>'
+            : '';
+        return `<article class="event" data-key="${encodeURIComponent(key)}">
+          <header>
+            <span><strong>${esc(ev.topic)}</strong> p${esc(ev.partition)}:${esc(ev.offset)} ${esc(ev.type || '')} ${badge}</span>
+            <span class="actions">
+              <button class="ok" data-act="ack" ${done ? 'disabled' : ''}>Ack</button>
+              <button class="warn" data-act="nack" ${done ? 'disabled' : ''}>Nack</button>
+            </span>
+          </header>
+          <div class="muted">${esc(item.group)}${ev.key ? ' · key ' + esc(ev.key) : ''}</div>
+          <pre>${esc(JSON.stringify(ev.payload, null, 2))}</pre>
+        </article>`;
+      }).join('');
+    }
+
+    function consumerGroup() {
+      const group = document.getElementById('c-group').value.trim();
+      if (!group) throw new Error('group name is required');
+      return group;
+    }
+
+    async function subscribeGroup() {
+      await run('c-status', async () => {
+        const group = consumerGroup();
+        const topics = document.getElementById('c-topics').value
+          .split(',').map(s => s.trim()).filter(Boolean);
+        if (!topics.length) throw new Error('at least one topic is required');
+        const res = await api(`/v1/groups/${encodeURIComponent(group)}/subscribe`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ topics }),
+        });
+        setStatus('c-status', `subscribed ${res.group} to ${res.topics.join(', ')}`, 'ok');
+        await loadGroups();
+      });
+    }
+
+    async function pollOnce() {
+      await run('c-status', async () => {
+        const group = consumerGroup();
+        const limit = Number(document.getElementById('c-limit').value) || 20;
+        const { events } = await api(`/v1/groups/${encodeURIComponent(group)}/poll?limit=${limit}&visibility=120s`);
+        rememberEvents(group, events);
+        setStatus('c-status', events.length ? `polled ${events.length} event(s)` : 'no events ready', 'ok');
+      });
+    }
+
+    function stopStream() {
+      if (stream) {
+        stream.close();
+        stream = null;
+      }
+      document.getElementById('c-stream-btn').textContent = 'Stream';
+    }
+
+    function toggleStream() {
+      if (stream) {
+        stopStream();
+        setStatus('c-status', 'stream stopped', 'muted');
+        return;
+      }
+      run('c-status', async () => {
+        const group = consumerGroup();
+        const limit = Number(document.getElementById('c-limit').value) || 20;
+        const source = new EventSource(`/v1/groups/${encodeURIComponent(group)}/stream?limit=${limit}&visibility=120s`);
+        stream = source;
+        document.getElementById('c-stream-btn').textContent = 'Stop';
+        setStatus('c-status', `streaming ${group}`, 'ok');
+        source.addEventListener('message', (e) => {
+          rememberEvents(group, [JSON.parse(e.data)]);
+        });
+        source.onerror = () => {
+          if (source !== stream) return;
+          if (source.readyState === EventSource.CLOSED) {
+            stopStream();
+            setStatus('c-status', 'stream closed — subscribe the group first', 'err');
+          }
+        };
+      });
+    }
+
+    function clearInbox() {
+      inbox.clear();
+      renderInbox();
+    }
+
+    document.getElementById('c-inbox').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-act]');
+      if (!btn || btn.disabled) return;
+      const article = btn.closest('[data-key]');
+      const item = inbox.get(decodeURIComponent(article.dataset.key));
+      if (!item || item.status !== 'pending') return;
+      const act = btn.dataset.act;
+      run('c-status', async () => {
+        const ref = { topic: item.ev.topic, partition: item.ev.partition, offset: item.ev.offset };
+        if (act === 'ack') {
+          await api(`/v1/groups/${encodeURIComponent(item.group)}/ack`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ acks: [ref] }),
+          });
+          item.status = 'acked';
+          setStatus('c-status', `acked ${ref.topic}/${ref.partition}:${ref.offset}`, 'ok');
+        } else {
+          const res = await api(`/v1/groups/${encodeURIComponent(item.group)}/nack`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ nacks: [{ ...ref, error: 'nacked from ui' }] }),
+          });
+          item.status = 'nacked';
+          setStatus('c-status', `nacked ${ref.topic}/${ref.partition}:${ref.offset} (${res.outcomes?.[0]?.status || 'ok'})`, 'ok');
+        }
+        renderInbox();
+        await loadGroups();
+      });
+    });
+
+    async function loadGroups() {
+      const { groups } = await api('/v1/groups');
+      const el = document.getElementById('groups-body');
+      if (!groups.length) { el.innerHTML = '<span class="muted">No consumer groups yet</span>'; return; }
+      const blocks = [];
+      for (const g of groups) {
+        const { offsets } = await api(`/v1/groups/${encodeURIComponent(g)}/lag`);
+        const rows = offsets.map(o => `<tr><td>${o.topic}</td><td>${o.partition}</td><td>${o.next_offset}</td><td>${o.high_water}</td><td>${o.lag}</td></tr>`).join('');
+        blocks.push(`<div style="margin-bottom:12px;"><strong>${g}</strong><table><thead><tr><th>Topic</th><th>P</th><th>Next</th><th>HW</th><th>Lag</th></tr></thead><tbody>${rows}</tbody></table></div>`);
+      }
+      el.innerHTML = blocks.join('');
+    }
+
+    async function queryEvents() {
+      const p = new URLSearchParams();
+      const topic = document.getElementById('q-topic').value.trim();
+      const trace = document.getElementById('q-trace').value.trim();
+      const session = document.getElementById('q-session').value.trim();
+      const limit = document.getElementById('q-limit').value.trim();
+      if (topic) p.set('topic', topic);
+      if (trace) p.set('trace_id', trace);
+      if (session) p.set('session_id', session);
+      if (limit) p.set('limit', limit);
+      const { events } = await api('/v1/events?' + p.toString());
+      document.getElementById('events-out').textContent = JSON.stringify(events, null, 2);
+    }
+
+    async function loadDLQ() {
+      const topic = document.getElementById('d-topic').value.trim();
+      if (!topic) return;
+      const group = document.getElementById('d-group').value.trim();
+      const q = group ? `?group=${encodeURIComponent(group)}` : '';
+      const { entries } = await api(`/v1/topics/${encodeURIComponent(topic)}/dlq${q}`);
+      document.getElementById('dlq-out').textContent = JSON.stringify(entries, null, 2);
+    }
+
+    async function replayDLQ() {
+      const topic = document.getElementById('d-topic').value.trim();
+      if (!topic) return;
+      const group = document.getElementById('d-group').value.trim();
+      const res = await api(`/v1/topics/${encodeURIComponent(topic)}/dlq/replay`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ group }),
+      });
+      document.getElementById('dlq-out').textContent = JSON.stringify(res, null, 2);
+      await loadGroups();
+    }
+
+    async function refreshAll() {
+      await Promise.all([loadTopics(), loadGroups()]);
+    }
+
+    refreshAll();
+  </script>
+</body>
+</html>
