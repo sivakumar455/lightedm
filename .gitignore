@@ -1,7 +1,8 @@
-# Runtime SQLite databases
+# Runtime SQLite databases & locks
 *.db
 *.db-wal
 *.db-shm
+*.lock
 
 # Built binaries
 /lightedm

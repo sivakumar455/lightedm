@@ -80,6 +80,14 @@ func runServe(args []string) error {
 		return err
 	}
 
+	if *dbPath != ":memory:" {
+		lock, ok := store.TryAcquireServerLock(*dbPath)
+		if !ok {
+			return fmt.Errorf("another lightedm serve instance holds %s.lock (use 'lightedm mcp -url ...' to share the running server)", *dbPath)
+		}
+		defer lock.Release()
+	}
+
 	st, err := store.OpenSQLite(*dbPath)
 	if err != nil {
 		return fmt.Errorf("open sqlite store: %w", err)

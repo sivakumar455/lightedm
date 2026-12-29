@@ -33,7 +33,9 @@ func OpenSQLite(path string) (*SQLiteStore, error) {
 	db.SetMaxIdleConns(1)
 
 	s := &SQLiteStore{db: db}
-	if err := s.init(context.Background()); err != nil {
+	if err := withInitLock(path, func() error {
+		return s.init(context.Background())
+	}); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -41,10 +43,12 @@ func OpenSQLite(path string) (*SQLiteStore, error) {
 }
 
 func (s *SQLiteStore) init(ctx context.Context) error {
+	// Set busy_timeout BEFORE journal_mode=WAL so concurrent processes opening
+	// the same DB wait instead of failing immediately with SQLITE_BUSY.
 	pragmas := []string{
+		"PRAGMA busy_timeout = 5000;",
 		"PRAGMA journal_mode = WAL;",
 		"PRAGMA synchronous = NORMAL;",
-		"PRAGMA busy_timeout = 5000;",
 		"PRAGMA foreign_keys = ON;",
 	}
 	for _, p := range pragmas {
